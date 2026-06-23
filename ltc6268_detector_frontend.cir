@@ -1,0 +1,57 @@
+* LTC6268 AC-coupled inverting + offset stage  ->  RP2040 ADC front end
+* Detector pulse: negative-going, ~400 mV peak, ~15 us rise, ~35 us wide, ~30% overshoot.
+* Gain = Rf/Rin = 5 ; pedestal = 3.3*Rb/(Rt+Rb) ~ 0.77 V ; output kept inside 0..3.3 V for the ADC.
+*
+* ---------------- supply ----------------
+Vcc   VCC 0 3.3
+Cbyp  VCC 0 0.1u                ; bypass at V+
+*
+* ------- detector pulse source (edit -0.4 peak and 0.12 overshoot to match YOUR signal) -------
+Vsig  IN 0 PWL(0 0  5u 0  20u -0.4  40u 0  52u 0.12  90u 0)
+*
+* ------------- input coupling + inverting gain -------------
+Cin   IN   NC   1u             ; AC couple; Cin*Rin high-pass ~80 Hz (tau 2 ms >> 35 us pulse)
+Rin   NC   NM   2k             ; NM = inverting summing node
+Rf    NM   NOUT 10k            ; gain = Rf/Rin = 5 (inverting)
+Cf    NM   NOUT 100p           ; ~160 kHz rolloff; raise to 220p-330p to cut noise further
+*
+* --------------- pedestal on non-inverting input ---------------
+Rt    VCC  NP   33k
+Rb    NP   0    10k
+Cped  NP   0    1u             ; filters reference noise (~21 Hz corner on the 7.7k source)
+*
+* --------------- output protection into the ADC pin ---------------
+Rs    NOUT NADC 1k
+D1    0    NADC Dsch           ; Schottky: anode=GND, cathode=ADC -> clamps NADC from going below 0 V
+Radc  NADC 0    1Meg           ; nominal ADC input load (optional)
+*
+* ============================= OP AMP =============================
+* Node order on the X line below is:  +IN  -IN  V+  V-  OUT
+* VERIFY this against your installed LTC6268 model. Foolproof way:
+*   place the LTC6268 symbol on a blank schematic, run View > SPICE Netlist,
+*   and copy the exact X line it generates.
+* If you get a "too few nodes" error, your model also has a SHDN pin --
+*   append it as a 6th node tied to VCC (i.e. enabled): "... NOUT VCC LTC6268".
+XU1   NP NM VCC 0 NOUT LTC6268
+.lib  LTC6268.lib
+*   ^ If LTspice says it cannot find this library or subcircuit, either delete this
+*     .lib line (some installs auto-resolve), or use the behavioral fallback below.
+*
+* ----- behavioral fallback op amp (use ONLY if the LTC6268 model won't resolve) -----
+* Comment out the XU1 and .lib lines above, then uncomment the next line.
+* Ideal rail-to-rail amp clipped to 0..3.3 V -- good for checking levels/clipping/overshoot,
+* but NOT representative of real bandwidth, slew, or noise:
+*Bop  NOUT 0 V=limit(1e5*(V(NP)-V(NM)),0,3.3)
+*
+* ----- generic small-signal Schottky model -----
+.model Dsch D(Is=2e-8 Rs=2 N=1.05 Cjo=10p)
+*
+* ----- analysis -----
+.tran 0 200u 0 0.1u
+*
+* ----- optional: sweep pulse amplitude to see clipping and smallest-pulse resolution -----
+* Comment the fixed Vsig above, uncomment BOTH lines below:
+*Vsig IN 0 PWL(0 0  5u 0  20u {-Vpk}  40u 0  52u {0.3*Vpk}  90u 0)
+*.step param Vpk list 0.005 0.04 0.1 0.2 0.3 0.4 0.5
+*
+.end
